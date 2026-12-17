@@ -1,3 +1,5 @@
+# check=skip=InvalidDefaultArgInFrom
+# No defaults for the base on purpose: a build without it must fail.
 # Built by bin/build-chain.sh, which reads the arguments from config/images.yml.
 ARG BASE_NAME
 ARG BASE_DIGEST

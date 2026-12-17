@@ -20,7 +20,7 @@ setup() {
   [ "$output" = $'php-fpm\n-t' ]
 }
 @test "every variable in the spec is refused when empty" {
-  names=$(sed -n '/^| Variable | Default/,/^$/s/^| `\([A-Z_]*\)`.*/\1/p' docs/spec.md)
+  names=$(sed -n '/^| Variable *| Default/,/^$/s/^| `\([A-Z_]*\)`.*/\1/p' docs/spec.md)
   [ "$(wc -l <<<"$names")" -ge 19 ]
   for name in $names; do
     run env "$name=" bin/entrypoint.sh php
