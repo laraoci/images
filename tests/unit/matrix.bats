@@ -33,3 +33,8 @@ q() { jq -r "$1" <<<"$output"; }
   run bin/matrix.sh --platforms linux/s390x; [ "$status" -eq 2 ]
   run bin/matrix.sh --wat; [ "$status" -eq 2 ]
 }
+@test "--built keeps only images that have a Dockerfile" {
+  run bin/matrix.sh --built
+  [ "$(q '[.include[].image]|unique[]')" = "$(for f in images/*/Dockerfile; do basename "$(dirname "$f")"; done | sort)" ]
+}
+
