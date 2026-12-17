@@ -1,0 +1,130 @@
+# LaraOCI: Decisions
+
+Reasons behind `docs/spec.md` v3. D1 to D47 keep the numbers they had in the retired project; the full original text and measurements are in `docs/archive/spec-v2-retired.md`. D48 onwards are new.
+
+Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwaway container tests on 2026-12-17, amd64 only.
+
+---
+
+## New in v3
+
+### D48: Configuration is static, not rendered at start
+**Replaces** the `envsubst` templates.
+**Why:** the entrypoint runs as `laravel`, so rendered files had to be writable by the app. A compromised app could add `auto_prepend_file` and survive a PHP restart. It also ruled out a read-only root filesystem.
+**Evidence (2026-12):** on PHP 8.3.37, `${VAR:-default}` expands in `php.ini` and in FPM pool files, as UID 1000 with `--read-only`. FPM starts and an invalid value stops it. A set-but-empty variable does not fall back to the default, so the entrypoint checks for that.
+
+### D49: The compiler is removed and `runtime` is flattened
+**Replaces** D40, which kept the compiler.
+**Why:** D40 claimed that purging would save 87 MB on each image. That is disk space, not download size: the compiler sits in an upstream layer, and deleting it later only hides it.
+**Evidence (2026-12):** 235.0 MB kept, 235.4 MB purged, 200.3 MB purged and flattened. `gcc-14`, `cpp-14` and `binutils` survived that purge because the extension installer marks them as manually installed. Purging them by name gives 148.3 MB.
+**Also gained:** no `linux-libc-dev`, so kernel-header CVEs stop blocking releases.
+**Cost:** one large layer, downloaded in full on every update. Upstream image config must be restated. Adding an extension needs the compiler back for one step (D59).
+**Rejected:** purging without flattening. It quiets scanners but saves no download.
+
+### D50: The ImageMagick policy is an allowlist
+**Replaces** the denylist in D13.
+**Why:** the denylist left every format nobody had thought of enabled, including EXR, DjVu and RAW decoders that the installer pulls in. ImageMagick registers 271 formats; Laravel apps need a handful.
+**Evidence (2026-12):** see §6.2 of the spec.
+**Cost:** SVG, HEIC, TIFF and BMP need an override.
+
+### D51: Preload is passed on the command line
+**Replaces** the separate ini file in D22. The rule is the same: only FPM by default.
+**Why:** an ini file applies to every PHP process in the container, including `docker exec`, and had to be written at start.
+**Evidence (2026-12):** with `php-fpm -d opcache.preload=...`, FPM preloaded. A `php` child process and a `docker exec` one did not.
+
+### D52: `queue:work` runs without `--rest`
+**Why:** `Worker::daemon()` sleeps for that time after every job. At 0.1 s that is a hard cap below 10 jobs per second per worker, which nobody asked for. Checked in Laravel 13.1.1.
+
+### D53: The scheduler uses `schedule:work` (D10 stands)
+**Why:** an earlier v3 draft replaced it with our own loop, because a test showed running tasks being killed. That test image had no `pcntl`, and the source checked was Laravel 13.1.1. Laravel 13.18 added signal handling to `schedule:work`, and with `pcntl` it finishes running tasks.
+**Evidence (2026-12):** Laravel 13.48 stopped 4 s into a 12 s task: task finished, 8 s, exit code 0.
+**Cost:** Laravel 12 and 13.0 to 13.17 still lose running tasks. Documented, not worked around.
+
+### D54: Weekly rebuilds use a relative gate, per PHP version
+**Narrows** D38, which still applies to releases.
+**Why:** the release gate compares against perfect. For a rebuild the alternative is not a perfect image but last week's image. Blocking on one remaining CVE holds back every other fix. Making all 36 legs pass together also let one broken PHP version block the others.
+
+### D55: A PHP version waits for the full extension set
+**Why:** 8.6.0 is out, but the installer does not list `redis` for it (2026-12-17). Different extensions per version would break the idea that only the tag changes.
+
+### D56: Community project, all six images in v1
+**Decided by Vasileios, 2026-12-17.** He wants to build it out of interest and offer it to the community.
+**Rejected:** starting with `fpm`, `cli` and `builder` only.
+
+### D57: Application code is owned by root
+**Decided by Vasileios, 2026-12-17.** Only `storage/` and `bootstrap/cache/` belong to `laravel`.
+**Why:** the same reason as D48. A compromised app must not be able to rewrite itself.
+**Evidence (2026-12):** Laravel 13 serves a page and caches config, routes and views, also with a read-only root filesystem.
+
+### D58: The images do not run Artisan at start
+**Decided by Vasileios, 2026-12-17.** Caching is documented, not automatic, so nothing unexpected happens at startup.
+
+### D59: `runtime` ships `laraoci-add-extension`
+**Why:** the obvious Dockerfile recipe leaves most of the compiler behind. With it, adding `imagick` grew the image from 118 to 232 MB. With the script it is 155 MB.
+**Cost:** about 20 lines of shell to own.
+
+### D60: `:latest` is PHP 8.5
+**Decided by Vasileios, 2026-12-17.** Active support for 8.4 ends on 2026-12-31.
+
+### D61: `imagick` is opt-in
+**Decided by Vasileios, 2026-12-17. Replaces** D13, which built it in.
+**Why:** it was the largest source of vulnerabilities in the image, GD already covers the five formats our policy allows, and it was one of two extensions holding back PHP 8.6.
+**Evidence (2026-12):** 117.9 MB and 167 packages without it, 148.3 MB and 232 packages with it. Added later by script: 154.7 MB.
+**Cost:** apps that use `Imagick` need a few extra Dockerfile lines, a slower build, and their own rebuilds for ImageMagick fixes.
+
+---
+
+## Kept from the retired project
+
+| ID | Decision | Reason |
+|---|---|---|
+| D1 | `fpm` descends from `runtime` | It is a sibling of `cli`, not a worker |
+| D2 | `runtime` is published | Users extend it instead of forking |
+| D3 | `builder` ships in v1, on both architectures | Native ARM runners exist, and Apple Silicon users build locally |
+| D4 | `queue` and `scheduler` are `cli` plus a `CMD` | Almost free |
+| D5 | One Debian release, trixie | One set of package CVEs, one ImageMagick version |
+| D6, D7 | Composer and Node only in `builder` | Smaller attack surface in production |
+| D8 | UID and GID 1000 everywhere | Shared `storage/` volumes |
+| D9 | `tini` in every image | Signal forwarding and zombie cleanup |
+| D10 | `schedule:work`, not cron | One foreground process that logs to stdout. See D53. |
+| D11 | JIT off | No gain for typical Laravel work |
+| D12 | `install-php-extensions` | Much less to maintain than custom builds |
+| D14 | Preload script shipped, off by default | Useful for FPM, too fragile to force |
+| D16 | FrankenPHP is the first later variant, on its own base | It is a SAPI, but cannot descend from `runtime` |
+| D17 | Size budgets in CI | Makes the size claim testable |
+| D18 | `runtime` uses the upstream `-fpm` variant | It has both binaries. FPM cannot be added to a `-cli` image without recompiling PHP. |
+| D19 | Extension installer pinned by digest | It decides the whole extension layer |
+| D20 | Our entrypoint chains upstream's | Nothing to reimplement |
+| D21 | No `procps` | One process per container. Use `kubectl debug`. |
+| D23 | `LARAOCI_DEFAULT_BINARY` | Upstream's script treats `-x` as a `php-fpm` argument on every image |
+| D24 | Static tests where possible, smoke tests where needed | `clear_env` is checked both ways on purpose |
+| D25 | `builder` returns to `laravel` before its `ENV` | Cache mounts must be writable by the user that runs |
+| D27 | PR jobs build their own parent chain | Unpublished parents exist in no registry |
+| D29 | `queue` sets `LARAOCI_PRELOAD_FORCE=1` | Does nothing until a script is named |
+| D30 | The preload script lives in `runtime` | One copy for `fpm` and `queue` |
+| D31 | Scheduler test window is 60 s, anchored to a minute | A 70 s window can see two correct runs. |
+| D32 | Preload logs with `error_log()` | `STDERR` does not exist during preload, and the error stops FPM |
+| D33 | `/Console/` is not preloaded | Its Symfony parents are outside the path list |
+| D34 | One platform per leg, pushed by digest | Both architectures are tested on real hardware. Merge with `imagetools create`, which keeps attestations. |
+| D35 | Children use the parent's dated tag | A rolling tag still points at the previous release |
+| D36 | Date and suffix computed once per release | Otherwise images in one release get different tags |
+| D37 | Trivy and cosign fetched by checksum | `trivy-action` tags were hijacked in March 2026 |
+| D38 | Releases block on any fixable CRITICAL or HIGH | No exemption for the base image. Ignore entries carry an expiry date. |
+| D39 | Size measured with `docker save \| gzip` | Budgets and checks must use the same tool |
+| D41, D44 | Weekly rebuild sets `REBUILD_STAMP` | Otherwise the cache returns last week's packages |
+| D42 | `builder` may upgrade npm in place | npm's bundled packages had a CRITICAL the Node pin could not fix. Check whether it is still needed. |
+| D43 | `apt-get -y upgrade` in `runtime` | Nothing else moves packages already in the base |
+| D45 | Rebuilds move rolling tags, set by an explicit input | A scheduled run has no tag to infer it from |
+| D46 | One reusable issue for rebuild problems | A new issue every week stops being read |
+| D47 | Docs site generated from `images.yml` by a script | Version facts cannot drift |
+
+## Changed or dropped
+
+| ID | Was | Now |
+|---|---|---|
+| D13 | `imagick` in every image | Opt-in (D61). Ghostscript is still purged when it is added. |
+| D26 | `builder` keeps the ImageMagick policy | Applies only when `imagick` is added |
+| D15 | 8.3, 8.4 and 8.5 | Same versions, plus the rule in D55 |
+| D22 | Preload written to an ini file | Command line (D51) |
+| D28 | Base labels wrong until M4 | Gone. Labels are correct from the first release. |
+| D40 | Keep the compiler, suppress its CVEs | Compiler removed (D49) |
