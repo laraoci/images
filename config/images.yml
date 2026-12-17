@@ -1,0 +1,34 @@
+version: 1
+
+defaults:
+  registry: ghcr.io/laraoci
+  user: { name: laravel, uid: 1000, gid: 1000 }
+  workdir: /var/www/html
+  debian: trixie
+  platforms: [linux/amd64, linux/arm64]
+
+php:
+  "8.3": { status: supported }
+  "8.4": { status: supported }
+  "8.5": { status: supported, default: true }
+
+extensions:
+  core: [bcmath, exif, gd, intl, opcache, pcntl,
+         pdo_mysql, pdo_pgsql, redis, sockets, zip]
+
+# Compressed MB. null = not measured yet.
+size_budgets:
+  runtime: null
+  cli: null
+  fpm: null
+  builder: null
+  queue: null
+  scheduler: null
+
+images:
+  runtime:   { dockerfile: images/runtime/Dockerfile }
+  cli:       { parent: runtime }
+  fpm:       { parent: runtime, exposes: [9000] }
+  builder:   { parent: runtime }
+  queue:     { parent: cli }
+  scheduler: { parent: cli }
