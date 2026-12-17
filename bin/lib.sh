@@ -37,3 +37,7 @@ with_descendants() {
       $name, below($name)
   '
 }
+
+# local_tag <image> <php version>: the name of an image built on this machine.
+# localhost/ makes sure Docker never looks for it in a registry.
+local_tag() { echo "localhost/laraoci/$1:$2"; }
