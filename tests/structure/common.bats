@@ -8,8 +8,8 @@ load helper
   [ "$(inside stat -c '%n %U:%G %a' "$(inside pwd)")" = "/var/www/html laravel:laravel 755" ]
 }
 @test "laravel can write nowhere else in the image" {
-  run --separate-stderr inside find / -xdev -writable ! -type l ! -path '/proc/*' ! -path '/home/laravel*'
-  [ "$output" = $'/run/lock\n/tmp\n/var/tmp\n/var/www/html' ]
+  found=$(inside find / -xdev -writable ! -type l ! -path '/proc/*' ! -path '/home/laravel*' 2>/dev/null | sort)
+  [ "$found" = $'/run/lock\n/tmp\n/var/tmp\n/var/www/html' ] || { echo "found: $found"; return 1; }
 }
 @test "no program can switch to another user" {
   run docker exec -u 0 "$CONTAINER" find / -xdev -type f -perm /6000
