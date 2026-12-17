@@ -17,8 +17,12 @@ errors+=$'\n'$(jq -r '
         (select(.status == "deprecated")
           | select((.deprecated_on // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") | not)
           | "php.\($v): deprecated_on must be a YYYY-MM-DD date"),
-        (select(.default == true and .status != "supported")
-          | "php.\($v): the default version must be supported")),
+        (select(.status == "supported")
+          | (.debian // $c.defaults.debian) as $debian
+          | select((.base // "")
+              | (startswith("php:\($v).") and test("^php:[0-9.]+-fpm-\($debian)@sha256:[0-9a-f]{64}$")) | not)
+          | "php.\($v): base must look like php:\($v).N-fpm-\($debian)@sha256:<digest>"),
+        (select(.default == true and .status != "supported")          | "php.\($v): the default version must be supported")),
     ([.php[] | select(.default == true)] | length | select(. != 1)
       | "php: exactly one version must be default, found \(.)"),
     (.images | to_entries[] | .key as $image | .value.parent // empty

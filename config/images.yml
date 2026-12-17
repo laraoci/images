@@ -8,9 +8,16 @@ defaults:
   platforms: [linux/amd64, linux/arm64]
 
 php:
-  "8.3": { status: supported }
-  "8.4": { status: supported }
-  "8.5": { status: supported, default: true }
+  "8.3":
+    status: supported
+    base: php:8.3.37-fpm-trixie@sha256:f4156d29d5d5926242b563ae311a493b2718154d3030335564a3078638a9793c
+  "8.4":
+    status: supported
+    base: php:8.4.28-fpm-trixie@sha256:89598ce2b089ebe8dd3772f7188a2d47300145fbcea6578de2db96c8e8f026bb
+  "8.5":
+    status: supported
+    default: true
+    base: php:8.5.13-fpm-trixie@sha256:d553ecd923f2c205b416b0823015d9dc1553ac6f45cc9eda534eccb5fa7fd1d9
 
 extensions:
   core: [bcmath, exif, gd, intl, opcache, pcntl,
