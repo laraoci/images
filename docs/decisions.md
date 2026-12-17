@@ -1,6 +1,6 @@
 # LaraOCI: Decisions
 
-Reasons behind `docs/spec.md` v3. D1 to D47 keep the numbers they had in the retired project; the full original text and measurements are in `docs/archive/spec-v2-retired.md`. D48 onwards are new.
+Reasons behind `docs/spec.md` v3. D1 to D47 keep the numbers they had in the retired project. The original text is not published. D48 onwards are new.
 
 Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwaway container tests on 2026-12-17, amd64 only.
 
@@ -60,8 +60,8 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 **Decided by Vasileios, 2026-12-17.** Caching is documented, not automatic, so nothing unexpected happens at startup.
 
 ### D59: `runtime` ships `laraoci-add-extension`
-**Why:** the obvious Dockerfile recipe leaves most of the compiler behind. With it, adding `imagick` grew the image from 118 to 232 MB. With the script it is 155 MB.
-**Cost:** about 20 lines of shell to own.
+**Why:** the obvious Dockerfile recipe leaves most of the compiler behind. With it, adding `imagick` grew a test image from 118 to 232 MB. With the script, `runtime` grows from 93 to 118 MB.
+**Cost:** about 45 lines of shell to own.
 
 ### D60: `:latest` is PHP 8.5
 **Decided by Vasileios, 2026-12-17.** Active support for 8.4 ends on 2026-12-31.
@@ -71,6 +71,21 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 **Why:** it was the largest source of vulnerabilities in the image, GD already covers the five formats our policy allows, and it was one of two extensions holding back PHP 8.6.
 **Evidence (2026-12):** 117.9 MB and 167 packages without it, 148.3 MB and 232 packages with it. Added later by script: 154.7 MB.
 **Cost:** apps that use `Imagick` need a few extra Dockerfile lines, a slower build, and their own rebuilds for ImageMagick fixes.
+
+### D62: The base image is pinned in `images.yml`
+**Why:** the digest decides what is in the image, so it belongs in the one file that drives the build. The full version, such as `8.5.13`, is also needed for the `PHP_VERSION` variable, the labels and the patch tags in §7.
+**Cost:** three lines to update for each round of PHP releases, until Renovate does it.
+
+### D63: Packages are kept by rule, not removed by name
+**Replaces** the list of compiler packages in D49.
+**Why:** names like `gcc-14-x86-64-linux-gnu` differ between amd64 and arm64 and change with every Debian release. A forgotten name ships a compiler. The rule is the one upstream's own Dockerfile uses: keep what was installed on purpose and what `ldd` finds under `/usr/local`.
+**Evidence (2026-12):** 134 packages and 92.8 MB on PHP 8.5. The list of names gave 167 packages and 117.9 MB on PHP 8.4.
+**Cost:** a library that PHP loads without linking to it has to be named in the script.
+
+### D64: No setuid or setgid programs
+**Decided by Vasileios, 2026-12-17.**
+**Why:** Debian ships 11 of them, such as `su`, `mount` and `passwd`. A bug in one is a way from `laravel` to root, and no Laravel workload needs them.
+**Limit:** the bits come back if a user's own image installs or upgrades a package that has them.
 
 ---
 

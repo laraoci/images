@@ -24,6 +24,20 @@ Choose [serversideup/php](https://github.com/serversideup/docker-php) if you wan
 
 Both are signed, rebuilt weekly and run without root. See the [full comparison](docs/comparison/README.md).
 
+## Adding a PHP extension
+
+Compilers are not in the images. `laraoci-add-extension` installs one, builds the extension and removes it again:
+
+```dockerfile
+FROM ghcr.io/laraoci/fpm:8.5
+USER root
+RUN --mount=type=bind,from=mlocati/php-extension-installer:2,source=/usr/bin/install-php-extensions,target=/usr/local/bin/install-php-extensions \
+    laraoci-add-extension imagick
+USER laravel
+```
+
+`imagick` gets a policy that allows JPEG, PNG, GIF, WebP and AVIF, and nothing else. Rebuild your image regularly: our rebuilds do not update packages that you add.
+
 ## Documents
 
 - [Specification](docs/spec.md)
