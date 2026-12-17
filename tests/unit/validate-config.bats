@@ -37,3 +37,7 @@ rejects() { # <expected message>
   run bin/validate-config.sh
   [ "${#lines[@]}" -eq 2 ]
 }
+@test "a supported version needs a base" { config_with 'del(.php["8.3"].base)'; rejects "php.8.3: base must look like php:8.3.N-fpm-trixie@sha256:<digest>"; }
+@test "the base must match the PHP version" { config_with '.php["8.3"].base = .php["8.4"].base'; rejects "php.8.3: base must look like"; }
+@test "the base must match the Debian release" { config_with '.php["8.3"].debian = "forky"'; rejects "php.8.3: base must look like php:8.3.N-fpm-forky"; }
+@test "the base must have a digest" { config_with '.php["8.3"].base = "php:8.3.37-fpm-trixie"'; rejects "php.8.3: base must look like"; }

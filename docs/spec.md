@@ -2,7 +2,7 @@
 
 **Status:** Draft v3, 2026-12-17. Restart from scratch. No image is published yet.
 **Companion:** `docs/decisions.md` holds the decisions, the reasons and the evidence. IDs like D13 point there.
-**History:** `docs/archive/spec-v2-retired.md` is the spec of the first, retired implementation (July to August 2026). Figures marked *(2026-08)* were measured there. Figures marked *(2026-12)* come from throwaway tests for this draft.
+**History:** a first implementation (July to August 2026) was retired. Its spec is not published. Figures marked *(2026-08)* were measured there. Figures marked *(2026-12)* come from throwaway tests for this draft.
 
 ---
 
@@ -34,7 +34,7 @@ So signing, SBOMs and weekly rebuilds are the entry ticket here, not a reason to
 | C compiler in production images | No | Yes, `gcc` and `make` |
 | PHP and FPM config the app user can change | None | Three files, including `php-fpm.conf` |
 | `imagick`, when added | Web formats only, no Ghostscript | No policy added: SVG and PostScript are read, Ghostscript is installed |
-| Compressed size of `fpm` | About 118 MB (PHP 8.4 test build) | 187 MB (PHP 8.5) |
+| Compressed size of `fpm` | About 93 MB (PHP 8.5, measured on `runtime`) | 187 MB (PHP 8.5) |
 
 Checked on 2026-12-17 against `serversideup/php:8.5-fpm`. The LaraOCI column is the design target until the images exist. **No difference:** both run with a read-only root filesystem, both leave `imagick` out by default, and both let the scheduler finish running tasks on current Laravel. The README turns this into an honest guide: who should use LaraOCI, and who is better served by serversideup/php.
 
@@ -110,9 +110,16 @@ defaults:
   platforms: [linux/amd64, linux/arm64]
 
 php:
-  "8.3": { status: supported }
-  "8.4": { status: supported }
-  "8.5": { status: supported, default: true }
+  "8.3":
+    status: supported
+    base: php:8.3.37-fpm-trixie@sha256:<digest>
+  "8.4":
+    status: supported
+    base: php:8.4.28-fpm-trixie@sha256:<digest>
+  "8.5":
+    status: supported
+    default: true
+    base: php:8.5.13-fpm-trixie@sha256:<digest>
 
 extensions:
   core: [bcmath, exif, gd, intl, opcache, pcntl,
@@ -120,7 +127,7 @@ extensions:
 
 # Compressed MB. null = not measured yet.
 size_budgets:
-  runtime: null
+  runtime: 105
   cli: null
   fpm: null
   builder: null
@@ -139,6 +146,7 @@ images:
 Schema rules:
 
 - `status` is `supported` or `deprecated`. A deprecated version also needs `deprecated_on`, the date its rolling tag froze.
+- `base` is the upstream image, with the full PHP version and its digest (D62). Every supported version needs one, and it must match the PHP version and the Debian release.
 - Exactly one version has `default: true`. It backs `:latest`.
 - `php.<version>.debian` overrides the default during a Debian migration. Normally unset.
 - `parent` defines build order. CI sorts it.
@@ -161,6 +169,7 @@ This is the public API. Breaking it is a major version.
 | Working directory | `/var/www/html` |
 | Paths the app may write | `storage/`, `bootstrap/cache/`, `/tmp` |
 | PHP, FPM and ImageMagick config | Owned by root, not writable by `laravel` |
+| Setuid and setgid programs | None (D64) |
 | Init | `tini` is PID 1 |
 
 **Read-only root filesystem is supported.** The container needs writable mounts only for the three paths above.
@@ -261,55 +270,11 @@ Upstream's FPM image already sets `clear_env = no`, `daemonize = no`, `catch_wor
 
 ### 6.1 `runtime`
 
-Contains: CA certificates, `tini`, the core extensions, the `laravel` user, static config, the preload script, the entrypoint and `laraoci-add-extension`. The ImageMagick policy is included as a file for that script to install.
+Contains: CA certificates, `tini`, the core extensions, the `laravel` user, static config, the entrypoint and `laraoci-add-extension`. The preload script joins in M3. The ImageMagick policy is included as a file for that script to install.
 
 Does not contain: a compiler or `-dev` toolchain, Composer, git, Node, ImageMagick, Ghostscript, or `procps`.
 
-```dockerfile
-ARG PHP_VERSION
-ARG DEBIAN_RELEASE=trixie
-ARG BASE_DIGEST
-
-FROM php:${PHP_VERSION}-fpm-${DEBIAN_RELEASE}@${BASE_DIGEST} AS assemble
-ARG REBUILD_STAMP=""
-COPY --from=mlocati/php-extension-installer:2@sha256:<digest> \
-  /usr/bin/install-php-extensions /usr/local/bin/
-# REBUILD_STAMP is referenced so the weekly rebuild re-runs this step (§9.3).
-RUN set -eux; \
-  echo "rebuild: ${REBUILD_STAMP}"; \
-  apt-get update; \
-  apt-get -y upgrade; \
-  install-php-extensions bcmath exif gd intl opcache pcntl \
-    pdo_mysql pdo_pgsql redis sockets zip; \
-  apt-get update; \
-  apt-get install -y --no-install-recommends ca-certificates tini; \
-  apt-get purge -y --auto-remove $(compiler_packages); \
-  rm -rf /var/lib/apt/lists/* /usr/local/bin/install-php-extensions; \
-  groupadd -g 1000 laravel; \
-  useradd -u 1000 -g laravel -m -s /bin/sh laravel; \
-  chown laravel:laravel /var/www/html
-COPY config/imagemagick/policy.xml /usr/local/share/laraoci/imagemagick-policy.xml
-COPY config/php/90-laraoci.ini     /usr/local/etc/php/conf.d/
-COPY config/php/preload.php        /usr/local/share/laraoci/
-COPY --chmod=0755 bin/entrypoint.sh /usr/local/bin/laraoci-entrypoint
-COPY --chmod=0755 bin/add-extension.sh /usr/local/bin/laraoci-add-extension
-
-FROM scratch
-COPY --from=assemble / /
-# FROM scratch drops all upstream image config. Restate what is needed.
-ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    PHP_INI_DIR=/usr/local/etc/php \
-    PHPIZE_DEPS="autoconf dpkg-dev file g++ gcc libc-dev make pkg-config re2c" \
-    LARAOCI_DEFAULT_BINARY=php \
-    MAGICK_THREAD_LIMIT=1 MAGICK_TMPDIR=/tmp
-WORKDIR /var/www/html
-USER laravel
-STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/laraoci-entrypoint"]
-CMD ["php", "-v"]
-```
-
-*A sketch, not tested as one file. `$(compiler_packages)` stands for the explicit list described below. Its parts were tested separately. `PHP_VERSION`, `PHP_CFLAGS`, `PHP_CPPFLAGS`, `PHP_LDFLAGS` and the OCI labels must also be carried over.*
+The Dockerfile is `images/runtime/Dockerfile`. `bin/build-chain.sh` passes it the base image and the extension list from `config/images.yml`.
 
 **Why flatten (D49).** The compiler lives in upstream's own layer, so deleting it in a later layer hides it and saves nothing:
 
@@ -319,9 +284,10 @@ CMD ["php", "-v"]
 | Compiler purged in a later layer | 235.4 MB | 537 MB |
 | Purged, then flattened | 200.3 MB | 537 MB |
 | Compiler fully removed, flattened | 148.3 MB | not measured |
-| The same, without `imagick` (what we ship) | **117.9 MB** | not measured |
+| The same, without `imagick` | 117.9 MB | not measured |
+| The same, keeping only packages that are needed, PHP 8.5 (**what we ship**) | **92.8 MB** | 255 MB |
 
-The first four rows include `imagick`. The third row used `apt-get purge --auto-remove $PHPIZE_DEPS`, which leaves `gcc-14`, `cpp-14` and `binutils` behind: the extension installer marks them as manually installed, so apt never reclaims them. They must be purged by name.
+The first four rows include `imagick`. `apt-get purge --auto-remove $PHPIZE_DEPS` is not enough (third row): the extension installer marks every package as manually installed, so apt keeps `gcc-14`, `cpp-14` and `binutils`. `laraoci-add-extension` restores the marks and then keeps only the libraries that PHP links to (D63). The image build uses the same script.
 
 The cost: `runtime` is one large layer, so each weekly update re-downloads all of it instead of only the changed part.
 
@@ -335,7 +301,7 @@ RUN --mount=type=bind,from=mlocati/php-extension-installer:2,source=/usr/bin/ins
 USER laravel
 ```
 
-It lists packages before and after installing `$PHPIZE_DEPS`, installs the extensions, purges exactly the packages it added, and fails if an extension does not load. For `imagick` it also purges Ghostscript and applies our policy (§6.2). Adding `apcu` this way cost 6 MB *(2026-12)*.
+It notes which packages were installed on purpose, installs `$PHPIZE_DEPS` and the extensions, and then lets apt remove everything that nobody asked for and PHP does not link to. It fails if PHP starts with a warning, which is how a missing library shows up. For `imagick` it also purges Ghostscript and applies our policy (§6.2). Adding `apcu` this way costs 0.4 MB *(2026-12)*.
 
 ### 6.2 ImageMagick (opt-in)
 
@@ -350,7 +316,7 @@ RUN --mount=type=bind,from=mlocati/php-extension-installer:2,source=/usr/bin/ins
 USER laravel
 ```
 
-The result is 155 MB *(2026-12)*. Two things to tell users:
+The result is 118 MB *(2026-12)*. Two things to tell users:
 
 - **They must rebuild their own image regularly.** Our weekly rebuild does not patch ImageMagick in their layer.
 - If a Composer package requires `ext-imagick`, `composer install` in `builder` fails too. Add the extension there as well, or pass `--ignore-platform-req=ext-imagick`.
@@ -381,7 +347,7 @@ Tested *(2026-12)*:
 
 - All six names read and write. Drawing, text, compositing and thumbnails work.
 - Intervention Image 4.4.3 passes create, fill, resize, cover, rotate and blur.
-- SVG, PDF, PS, TIFF, BMP, ICO, PSD, EXR, DjVu, DNG and MVG are refused.
+- SVG, PDF, PS, TIFF, BMP, ICO, PSD, EXR, DjVu, DNG and MVG are refused. EXR and DjVu have no decoder installed at all.
 
 **Limits to document:**
 
@@ -663,6 +629,7 @@ Static checks cover what can be read from the image. Smoke tests cover what only
 
 - Runs as 1000:1000, `tini` is PID 1, the working directory is owned by `laravel`
 - **`laravel` cannot write to `/usr/local/etc` or `/usr/local/share/laraoci`**
+- No setuid or setgid programs
 - All core extensions, `pcntl` and `posix` are loaded
 - Each variable in §5.2 changes its setting, and a set-but-empty one stops the container from starting
 - **No compiler** (`gcc`, `g++`, `cc`, `cpp`, `ld`, `make`) except in `builder`
@@ -686,6 +653,8 @@ Static checks cover what can be read from the image. Smoke tests cover what only
 11. The §6.1 extension recipe builds, the extension loads, and no compiler is left.
 12. `laraoci-add-extension imagick` gives ImageMagick 7 and no `gs`. Each allowed format reads and writes. SVG, PDF, MVG, EXR, DjVu and DNG are refused. `laravel` cannot write the policy. Tested through PHP, because the command-line tools are absent.
 13. `builder` compiles an npm package with native code.
+
+Tests 11 and 12 run against `runtime`, as part of its structure tests.
 
 ### 10.3 Pipeline tests
 
@@ -735,8 +704,8 @@ Nothing is started.
 | Milestone | Content | Done when |
 |---|---|---|
 | **M0: Decide and set up** | Repository, `images.yml`, matrix scripts, PR workflow, comparison with serversideup/php. | The README says who should choose LaraOCI and who should not; matrix scripts are tested |
-| **M1: Runtime** | `runtime` with static config, compiler removal, flattening and `laraoci-add-extension` | Structure tests pass on all PHP versions, budget set |
-| **M2: Web and build** | `cli`, `fpm`, `builder` | Smoke tests 1 to 3, 5, 6 and 11 to 13 pass, and 4 for `fpm` |
+| **M1: Runtime** | `runtime` with static config, compiler removal, flattening and `laraoci-add-extension` | Structure tests and smoke tests 11 and 12 pass on all PHP versions, budget set |
+| **M2: Web and build** | `cli`, `fpm`, `builder` | Smoke tests 1 to 3, 5, 6 and 13 pass, and 4 for `fpm` |
 | **M3: Workers** | `queue`, `scheduler`, preload | Smoke tests 4 and 7 to 10 pass |
 | **M4: Release** | Multi-arch, SBOM, provenance, signing, gates, tags | First release verified with `cosign verify` |
 | **M5: Maintenance** | Weekly rebuild, rebuild gate, deprecation, docs site | One scheduled rebuild publishes a moved package |

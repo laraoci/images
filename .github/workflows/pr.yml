@@ -37,9 +37,38 @@ jobs:
           bin/fetch-tools.sh
           changed=$(git diff --name-only --no-renames "$BASE...$HEAD")
           images=$(bin/affected.sh <<<"$changed")
-          matrix=$(bin/matrix.sh --images "$images" --platforms linux/amd64)
+          matrix=$(bin/matrix.sh --images "$images" --platforms linux/amd64 --built)
           {
             echo "matrix=$matrix"
             echo "has_builds=$(jq '.include | length > 0' <<<"$matrix")"
           } >> "$GITHUB_OUTPUT"
           echo "Affected images: ${images:-none}" >> "$GITHUB_STEP_SUMMARY"
+  build:
+    needs: plan
+    if: needs.plan.outputs.has_builds == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.image }} ${{ matrix.php }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      PHP: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bin/fetch-tools.sh
+      - run: bin/build-chain.sh "$IMAGE" "$PHP"
+      - run: bin/structure-test.sh "$IMAGE" "$PHP"
+      - run: bin/size-check.sh "$IMAGE" "$PHP"
+  # The one check that branch protection requires. The names of the build
+  # jobs change with the matrix, and a skipped build is fine.
+  ready:
+    needs: [ check, plan, build ]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: '[ "$FAILED" = false ]'

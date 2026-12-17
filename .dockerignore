@@ -1,0 +1,6 @@
+# Only these files may reach a build.
+*
+!bin/add-extension.sh
+!bin/entrypoint.sh
+!config/imagemagick
+!config/php
