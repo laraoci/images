@@ -32,3 +32,35 @@ setup() {
   PHP_MEMORY_LIMIT='' PHP_FPM_PM='' run bin/entrypoint.sh php
   [[ "$output" == *"set but empty: PHP_MEMORY_LIMIT PHP_FPM_PM."* ]]
 }
+
+# The preload flags, each on its own line like the rest of the output.
+P=$'-d\nopcache.preload=/p.php\n-d\nopcache.preload_user=laravel'
+
+@test "no preload without a script" {
+  LARAOCI_PRELOAD_FORCE=1 run bin/entrypoint.sh php-fpm
+  [ "$output" = php-fpm ]
+}
+@test "an empty script name means no preload" {
+  PHP_OPCACHE_PRELOAD='' run bin/entrypoint.sh php-fpm
+  [ "$output" = php-fpm ]
+}
+@test "php-fpm preloads" {
+  PHP_OPCACHE_PRELOAD=/p.php run bin/entrypoint.sh php-fpm -F
+  [ "$output" = "php-fpm"$'\n'"$P"$'\n'"-F" ]
+}
+@test "a flag on the fpm image preloads too" {
+  LARAOCI_DEFAULT_BINARY=php-fpm PHP_OPCACHE_PRELOAD=/p.php run bin/entrypoint.sh -F
+  [ "$output" = "php-fpm"$'\n'"$P"$'\n'"-F" ]
+}
+@test "php preloads only when LARAOCI_PRELOAD_FORCE is 1" {
+  PHP_OPCACHE_PRELOAD=/p.php run bin/entrypoint.sh php artisan queue:work
+  [ "$output" = $'php\nartisan\nqueue:work' ]
+  PHP_OPCACHE_PRELOAD=/p.php LARAOCI_PRELOAD_FORCE=true run bin/entrypoint.sh php artisan queue:work
+  [ "$output" = $'php\nartisan\nqueue:work' ]
+  PHP_OPCACHE_PRELOAD=/p.php LARAOCI_PRELOAD_FORCE=1 run bin/entrypoint.sh php artisan queue:work
+  [ "$output" = "php"$'\n'"$P"$'\n'"artisan"$'\n'"queue:work" ]
+}
+@test "other commands never preload" {
+  PHP_OPCACHE_PRELOAD=/p.php LARAOCI_PRELOAD_FORCE=1 run bin/entrypoint.sh sh -c true
+  [ "$output" = $'sh\n-c\ntrue' ]
+}

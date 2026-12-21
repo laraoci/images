@@ -30,10 +30,16 @@ Both are signed, rebuilt weekly and run without root. See the [full comparison](
 |---|---|
 | `fpm` | Web requests, behind your own Nginx, Caddy or Apache |
 | `cli` | Artisan commands and migrations |
+| `queue` | A queue worker, `queue:work` |
+| `scheduler` | The Laravel scheduler, `schedule:work` |
 | `builder` | Build stages only: Composer, Node, npm and a compiler |
 | `runtime` | The shared base, if you want to build your own image |
 
 Copy [`Dockerfile`](examples/laravel/Dockerfile) and [`.dockerignore`](examples/laravel/.dockerignore) from `examples/laravel` to the root of your application. The result has no Composer, Node or compiler, and your app can write only to `storage/` and `bootstrap/cache/`.
+
+For a worker, change `fpm` in the last `FROM` line to `queue` or `scheduler`. Both finish their current job or task when they stop, so give them a grace period longer than your longest one. Docker's default is 10 s. The queue worker restarts every hour, so it needs a restart policy. Run one scheduler only. It needs Laravel 13.18 or later to finish running tasks.
+
+To preload the framework into OPcache on `fpm` and `queue`, set `PHP_OPCACHE_PRELOAD=/usr/local/share/laraoci/preload.php` and `PHP_OPCACHE_MEMORY_CONSUMPTION=320`.
 
 ## Adding a PHP extension
 

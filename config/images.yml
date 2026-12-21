@@ -29,8 +29,8 @@ size_budgets:
   cli: 105
   fpm: 105
   builder: 320
-  queue: null
-  scheduler: null
+  queue: 105
+  scheduler: 105
 
 images:
   runtime:   { dockerfile: images/runtime/Dockerfile }

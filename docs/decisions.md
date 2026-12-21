@@ -96,6 +96,15 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 **Replaces** the code blocks in the spec.
 **Why:** users copy files, and a test that builds the same files cannot drift from them.
 
+### D67: The entrypoint also sets `opcache.preload_user`
+**Extends** D51.
+**Why:** the pool file supports `--user 0`, and PHP refuses to preload as root without a user to switch to. As `laravel` the setting does nothing.
+**Evidence (2026-12):** FPM as root with only `opcache.preload` stopped at once: `"opcache.preload" requires "opcache.preload_user" when running under uid 0`. With both flags it started and served.
+
+### D68: Worker smoke tests use Redis and jobs that wait in a loop
+**Why:** Redis needs no migration, so the workers run unchanged on a read-only filesystem and on empty mounts. The loop is because a signal cuts PHP's `sleep()` short.
+**Evidence (2026-12):** a 6 s job that called `sleep()` was stopped after 1 s and still reported `DONE`. A test built on `sleep()` would pass even if the worker killed every job.
+
 ---
 
 ## Kept from the retired project

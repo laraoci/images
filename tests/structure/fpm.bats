@@ -39,8 +39,9 @@ pool_has() { grep -qE -- "(^|[[:space:]])$1\$" <<<"$output" || { echo "missing: 
 @test "stops with SIGQUIT, so requests can finish" {
   [ "$(docker image inspect --format '{{.Config.StopSignal}}' "$IMAGE")" = SIGQUIT ]
 }
-@test "becomes healthy, on a read-only filesystem" {
-  id=$(docker run -d --read-only --health-interval 1s "$IMAGE")
+# healthy [docker run options]: start FPM, wait until it is healthy, keep its log in $logs.
+healthy() {
+  id=$(docker run -d --read-only --health-interval 1s "$@" "$IMAGE")
   for _ in {1..20}; do
     state=$(docker inspect --format '{{.State.Health.Status}}' "$id")
     [ "$state" != healthy ] || break
@@ -49,6 +50,16 @@ pool_has() { grep -qE -- "(^|[[:space:]])$1\$" <<<"$output" || { echo "missing: 
   logs=$(docker logs "$id" 2>&1)
   docker rm -f "$id" >/dev/null
   [ "$state" = healthy ] || { echo "$state: $logs"; return 1; }
+}
+
+@test "becomes healthy, on a read-only filesystem" {
+  healthy
   # Health checks must not fill the log.
   [[ "$logs" != *fpm-ping* ]]
+}
+@test "preload without an app still starts, also as root" {
+  for user in laravel root; do
+    healthy --user "$user" -e PHP_OPCACHE_PRELOAD=/usr/local/share/laraoci/preload.php
+    [[ "$logs" == *"laraoci: preloaded 0 files, skipped 0"* ]] || { echo "$user: $logs"; return 1; }
+  done
 }
