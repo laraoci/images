@@ -4,12 +4,13 @@ FROM ghcr.io/laraoci/builder:8.5 AS build
 
 # Docker copies files as root, so every COPY here needs --chown.
 COPY --chown=laravel:laravel composer.json composer.lock ./
-
 RUN --mount=type=cache,target=/home/laravel/.composer,uid=1000,gid=1000 \
     composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
 
 COPY --chown=laravel:laravel package.json package-lock.json .npmrc* ./
+RUN --mount=type=cache,target=/home/laravel/.npm,uid=1000,gid=1000 npm ci
 
+COPY --chown=laravel:laravel . .
 RUN composer dump-autoload --no-dev --classmap-authoritative \
     && npm run build \
     && rm -rf node_modules
