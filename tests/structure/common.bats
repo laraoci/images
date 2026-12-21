@@ -15,6 +15,10 @@ load helper
   run docker exec -u 0 "$CONTAINER" find / -xdev -type f -perm /6000
   [ "$status" -eq 0 ]; [ -z "$output" ]
 }
+@test "no compiler, build tools or Ghostscript" {
+  [ "$NAME" != builder ] || skip "builder is for build stages"
+  absent "$IMAGE"
+}
 @test "PHP is the version it should be" {
   [[ "$(inside php -r 'echo PHP_VERSION;')" == "$PHP_VERSION".* ]]
   [ "$(inside php -r 'echo PHP_VERSION;')" = "$(inside printenv PHP_VERSION)" ]

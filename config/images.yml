@@ -26,8 +26,8 @@ extensions:
 # Compressed MB. null = not measured yet.
 size_budgets:
   runtime: 105
-  cli: null
-  fpm: null
+  cli: 105
+  fpm: 105
   builder: null
   queue: null
   scheduler: null
