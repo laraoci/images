@@ -24,6 +24,17 @@ Choose [serversideup/php](https://github.com/serversideup/docker-php) if you wan
 
 Both are signed, rebuilt weekly and run without root. See the [full comparison](docs/comparison/README.md).
 
+## Using the images
+
+| Image | For |
+|---|---|
+| `fpm` | Web requests, behind your own Nginx, Caddy or Apache |
+| `cli` | Artisan commands and migrations |
+| `builder` | Build stages only: Composer, Node, npm and a compiler |
+| `runtime` | The shared base, if you want to build your own image |
+
+Copy [`Dockerfile`](examples/laravel/Dockerfile) and [`.dockerignore`](examples/laravel/.dockerignore) from `examples/laravel` to the root of your application. The result has no Composer, Node or compiler, and your app can write only to `storage/` and `bootstrap/cache/`.
+
 ## Adding a PHP extension
 
 Compilers are not in the images. `laraoci-add-extension` installs one, builds the extension and removes it again:

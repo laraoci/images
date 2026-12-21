@@ -34,7 +34,7 @@ So signing, SBOMs and weekly rebuilds are the entry ticket here, not a reason to
 | C compiler in production images | No | Yes, `gcc` and `make` |
 | PHP and FPM config the app user can change | None | Three files, including `php-fpm.conf` |
 | `imagick`, when added | Web formats only, no Ghostscript | No policy added: SVG and PostScript are read, Ghostscript is installed |
-| Compressed size of `fpm` | About 93 MB (PHP 8.5, measured on `runtime`) | 187 MB (PHP 8.5) |
+| Compressed size of `fpm` | 94 MB (PHP 8.5) | 187 MB (PHP 8.5) |
 
 Checked on 2026-12-17 against `serversideup/php:8.5-fpm`. The LaraOCI column is the design target until the images exist. **No difference:** both run with a read-only root filesystem, both leave `imagick` out by default, and both let the scheduler finish running tasks on current Laravel. The README turns this into an honest guide: who should use LaraOCI, and who is better served by serversideup/php.
 
@@ -128,9 +128,9 @@ extensions:
 # Compressed MB. null = not measured yet.
 size_budgets:
   runtime: 105
-  cli: null
-  fpm: null
-  builder: null
+  cli: 105
+  fpm: 105
+  builder: 320
   queue: null
   scheduler: null
 
@@ -362,96 +362,46 @@ The policy reduces attack surface. It does not remove it: the allowed decoders s
 
 ### 6.3 `cli`
 
-```dockerfile
-ENV PHP_MEMORY_LIMIT=512M
-CMD ["php", "artisan", "list"]
-```
+`images/cli/Dockerfile`: `PHP_MEMORY_LIMIT=512M`, and `php artisan list` as the command.
 
 ### 6.4 `fpm`
 
 Adds `libfcgi-bin` for the health check, `LARAOCI_DEFAULT_BINARY=php-fpm`, `EXPOSE 9000`, `STOPSIGNAL SIGQUIT`, `CMD ["php-fpm"]`, and one root-owned pool file, `zz-laraoci.conf`:
 
-```ini
-[global]
-process_control_timeout = ${PHP_FPM_PROCESS_CONTROL_TIMEOUT:-10s}
-
-[www]
-user = laravel
-group = laravel
-pm = ${PHP_FPM_PM:-dynamic}
-pm.max_children = ${PHP_FPM_MAX_CHILDREN:-20}
-pm.start_servers = ${PHP_FPM_START_SERVERS:-4}
-pm.min_spare_servers = ${PHP_FPM_MIN_SPARE_SERVERS:-2}
-pm.max_spare_servers = ${PHP_FPM_MAX_SPARE_SERVERS:-6}
-pm.max_requests = ${PHP_FPM_MAX_REQUESTS:-500}
-ping.path = /fpm-ping
-ping.response = pong
-pm.status_path = /fpm-status
-```
+The file is `config/php/zz-laraoci.conf`.
 
 - Both section headers are required. FPM section headers carry over from one file to the next.
 - `user` and `group` do nothing when FPM runs as `laravel`, and FPM logs a notice saying so. They stay so that `--user 0` does not run workers as `www-data`.
-- **Health check:** `cgi-fcgi` against `/fpm-ping`. FPM answers it itself, so it does not depend on the application.
+- **Health check:** `cgi-fcgi` against `/fpm-ping`. FPM answers it itself, so it does not depend on the application. These requests are left out of the access log.
+- **Small pools:** with `PHP_FPM_MAX_CHILDREN` below 6, FPM refuses to start unless the spare and start values go down too. Setting `PHP_FPM_PM` to `static` or `ondemand` avoids that.
 
 ### 6.5 `builder`
 
 `runtime` plus Composer, git, unzip, Node LTS, npm, `python3` and `$PHPIZE_DEPS`. Composer and Node are copied from digest-pinned images. The image returns to `USER laravel` before its `ENV` and `CMD`, and the two cache directories are created as 1000:1000.
 
-Compilers come back here because `runtime` no longer has them. With `python3` added, npm packages that compile native code should build. M2 must prove that.
+Compilers come back here because `runtime` no longer has them. npm packages with native code build without a download, because the Node headers are in the image.
 
-**The reference Dockerfile.** CI builds this exact file (§10.2):
+Adding an extension here works as in §6.1 and keeps the build tools.
 
-```dockerfile
-# syntax=docker/dockerfile:1
-FROM ghcr.io/laraoci/builder:8.5 AS build
-COPY --chown=laravel:laravel composer.json composer.lock ./
-RUN --mount=type=cache,target=/home/laravel/.composer,uid=1000,gid=1000 \
-    composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
-COPY --chown=laravel:laravel package.json package-lock.json ./
-RUN --mount=type=cache,target=/home/laravel/.npm,uid=1000,gid=1000 npm ci
-COPY --chown=laravel:laravel . .
-RUN composer dump-autoload --no-dev --classmap-authoritative \
- && npm run build \
- && rm -rf node_modules
+**The reference files** are `examples/laravel/Dockerfile` and `examples/laravel/.dockerignore`. CI builds exactly these (§10.2). Both go in the root of the application.
 
-FROM ghcr.io/laraoci/fpm:8.5
-USER root
-COPY --from=build --chown=root:root /var/www/html /var/www/html
-RUN chown -R laravel:laravel storage bootstrap/cache
-USER laravel
-```
+**Application code is owned by root (D57).** The app can write only to `storage/` and `bootstrap/cache/`, so a compromised app cannot change its own code.
 
-**Application code is owned by root (D57).** The app can write only to `storage/` and `bootstrap/cache/`, so a compromised app cannot change its own code. Use `RUN chown` for those two. A second `COPY --chown` does not change the owner of a directory that already exists, and `config:cache` then fails.
+- The folder `/var/www/html` must belong to root too (D65). Its owner can replace any file directly inside it, such as `artisan`.
+- Use `RUN chown` for this. A second `COPY --chown` does not change the owner of a directory that already exists.
+- `php artisan storage:link` writes to `public/`, so run it in the build stage.
 
-It needs this `.dockerignore`. Without it, `COPY . .` puts `.env` in the image and overwrites the fresh `vendor/` with the one on your machine:
+The `.dockerignore` matters. Without it, `COPY . .` puts `.env`, Passport keys and your local database in the image, and overwrites the fresh `vendor/` with the one on your machine.
 
-```
-.git
-.env
-.env.*
-!.env.example
-node_modules
-vendor
-public/build
-public/hot
-storage/logs/*
-bootstrap/cache/*.php
-tests
-```
-
-In the build stage, `--chown=laravel:laravel` is required on every `COPY`. Docker copies files as root even after `USER laravel`. Against a new Laravel 13 app the old example failed at `composer dump-autoload`, and then at `npm run build` once the first error was bypassed. This version builds and boots *(2026-12, with stand-in images)*.
+In the build stage, `--chown=laravel:laravel` is required on every `COPY`. Docker copies files as root even after `USER laravel`.
 
 #### Caching at start
 
-The images never run Artisan commands on their own (D58). `config:cache` stores environment values, so it belongs at container start, not in the build. Users who want it set their own command:
-
-```dockerfile
-CMD ["sh", "-c", "mkdir -p storage/logs storage/framework/cache/data storage/framework/sessions storage/framework/views && php artisan config:cache && php artisan route:cache && php artisan view:cache && exec laraoci-entrypoint php-fpm"]
-```
+The images never run Artisan commands on their own (D58). `config:cache` stores environment values, so it belongs at container start, not in the build. Users who want it uncomment the last line of `examples/laravel/Dockerfile`.
 
 - End with `exec laraoci-entrypoint`, so signals reach FPM and preload still works.
 - The `mkdir` is for empty mounts, such as a Kubernetes `emptyDir` over `storage/`. Docker volumes start with the image's content and do not need it.
-- Tested with a normal filesystem, read-only with volumes, and read-only with empty mounts *(2026-12, with upstream's entrypoint in place of ours)*.
+- CI tests it on a read-only filesystem, with volumes and with empty mounts.
 
 ### 6.6 Preload
 
@@ -640,7 +590,7 @@ Static checks cover what can be read from the image. Smoke tests cover what only
 
 ### 10.2 Smoke tests, against a real Laravel app
 
-1. **The §6.5 Dockerfile and `.dockerignore` are built exactly as written.** The result contains no `.env` and no `node_modules`, and `laravel` cannot write outside `storage/` and `bootstrap/cache/`.
+1. **`examples/laravel` is built as it is**, with only the PHP version and the registry changed. The result contains no secrets, no local data and no `node_modules`, and `laravel` cannot write outside `storage/` and `bootstrap/cache/`.
 2. `cli` runs migrations on SQLite.
 3. `fpm` behind Nginx returns 200, and `/fpm-ping` returns `pong`.
 4. `fpm`, `queue` and `scheduler` run with a read-only root filesystem, with volumes and with empty mounts. The caching command in §6.5 works in both.
@@ -654,7 +604,7 @@ Static checks cover what can be read from the image. Smoke tests cover what only
 12. `laraoci-add-extension imagick` gives ImageMagick 7 and no `gs`. Each allowed format reads and writes. SVG, PDF, MVG, EXR, DjVu and DNG are refused. `laravel` cannot write the policy. Tested through PHP, because the command-line tools are absent.
 13. `builder` compiles an npm package with native code.
 
-Tests 11 and 12 run against `runtime`, as part of its structure tests.
+The app is `tests/fixtures/app`: a new Laravel app with lock files made on PHP 8.3, so that one copy works on every version. Tests 11 and 12 are part of the structure tests of `runtime`, and test 13 of `builder`.
 
 ### 10.3 Pipeline tests
 
@@ -671,10 +621,11 @@ config/
   imagemagick/policy.xml
   php/90-laraoci.ini  zz-laraoci.conf  preload.php
 images/<name>/Dockerfile
+examples/laravel/
 bin/
   entrypoint.sh  add-extension.sh
   matrix.sh  affected.sh  build-chain.sh
-  size-check.sh  structure-test.sh  scan-gate.sh
+  size-check.sh  structure-test.sh  smoke-test.sh  scan-gate.sh
   fetch-tools.sh  release-tags.sh  deprecate.sh  docs-gen.sh
 tests/
   unit/  structure/  smoke/  fixtures/app/
@@ -699,7 +650,7 @@ docs-site/
 
 ## 13. Roadmap
 
-Nothing is started.
+M0, M1 and M2 are done.
 
 | Milestone | Content | Done when |
 |---|---|---|
