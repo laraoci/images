@@ -27,4 +27,17 @@ case ${1-} in
   -*) set -- "${LARAOCI_DEFAULT_BINARY:-php}" "$@" ;;
 esac
 
+# Preload only in the long-lived process: php-fpm always, php when the image
+# asks for it. On the command line, child processes and "docker exec" do not
+# preload. preload_user only matters when PHP runs as root.
+if [ -n "${PHP_OPCACHE_PRELOAD-}" ]; then
+  case ${1-}:${LARAOCI_PRELOAD_FORCE-} in
+    php-fpm:* | php:1)
+      binary=$1
+      shift
+      set -- "$binary" -d "opcache.preload=$PHP_OPCACHE_PRELOAD" -d opcache.preload_user=laravel "$@"
+      ;;
+  esac
+fi
+
 exec docker-php-entrypoint "$@"

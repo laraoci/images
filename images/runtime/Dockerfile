@@ -29,6 +29,7 @@ RUN --mount=type=bind,from=mlocati/php-extension-installer:2@sha256:584fcc217b94
     find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 
 COPY config/php/90-laraoci.ini /usr/local/etc/php/conf.d/
+COPY config/php/preload.php /usr/local/share/laraoci/preload.php
 COPY --chmod=0755 bin/entrypoint.sh /usr/local/bin/laraoci-entrypoint
 
 # One layer. Deleting the compiler above would otherwise save no download.
