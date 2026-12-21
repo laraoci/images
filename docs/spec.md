@@ -131,8 +131,8 @@ size_budgets:
   cli: 105
   fpm: 105
   builder: 320
-  queue: null
-  scheduler: null
+  queue: 105
+  scheduler: 105
 
 images:
   runtime:   { dockerfile: images/runtime/Dockerfile }
@@ -270,7 +270,7 @@ Upstream's FPM image already sets `clear_env = no`, `daemonize = no`, `catch_wor
 
 ### 6.1 `runtime`
 
-Contains: CA certificates, `tini`, the core extensions, the `laravel` user, static config, the entrypoint and `laraoci-add-extension`. The preload script joins in M3. The ImageMagick policy is included as a file for that script to install.
+Contains: CA certificates, `tini`, the core extensions, the `laravel` user, static config, the entrypoint, `laraoci-add-extension` and the preload script (§6.6). The ImageMagick policy is included as a file for that script to install.
 
 Does not contain: a compiler or `-dev` toolchain, Composer, git, Node, ImageMagick, Ghostscript, or `procps`.
 
@@ -412,69 +412,29 @@ PHP_OPCACHE_PRELOAD=/usr/local/share/laraoci/preload.php
 PHP_OPCACHE_MEMORY_CONSUMPTION=320
 ```
 
-**Only the long-lived process preloads (D51).** The entrypoint adds `-d opcache.preload=<script>` to the command line:
+**Only the long-lived process preloads (D51).** The entrypoint adds `-d opcache.preload=<script> -d opcache.preload_user=laravel` to the command line (D67):
 
 - always, when the command is `php-fpm`
 - for `php`, only if `LARAOCI_PRELOAD_FORCE=1`
 
 `queue` sets `LARAOCI_PRELOAD_FORCE=1`, which does nothing until `PHP_OPCACHE_PRELOAD` is set. Because the setting is on the command line and not in a file, child processes and `docker exec ... php artisan` do not preload *(2026-12)*.
 
-```php
-<?php
-declare(strict_types=1);
+The script is `config/php/preload.php`. It compiles every `.php` file below the paths, skips the ignored ones, and logs one line: `laraoci: preloaded <n> files, skipped <n>`.
 
-$root   = getenv('LARAOCI_PRELOAD_ROOT') ?: '/var/www/html';
-$paths  = getenv('LARAOCI_PRELOAD_PATHS')
-    ?: 'vendor/laravel/framework/src/Illuminate,vendor/composer';
-$ignore = getenv('LARAOCI_PRELOAD_IGNORE')
-    ?: '/tests/,/Tests/,/stubs/,/Stubs/,/Testing/,/migrations/,/resources/,/Console/';
-
-$ignores  = array_filter(explode(',', $ignore));
-$compiled = $skipped = 0;
-
-foreach (array_filter(explode(',', $paths)) as $relative) {
-    $dir = rtrim($root, '/') . '/' . trim($relative, '/');
-    if (! is_dir($dir)) {
-        continue;
-    }
-
-    $files = new RegexIterator(
-        new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)
-        ),
-        '/\.php$/'
-    );
-
-    foreach ($files as $file) {
-        $path = $file->getPathname();
-        foreach ($ignores as $needle) {
-            if (str_contains($path, $needle)) {
-                $skipped++;
-                continue 2;
-            }
-        }
-        try {
-            opcache_compile_file($path) ? $compiled++ : $skipped++;
-        } catch (Throwable) {
-            $skipped++;
-        }
-    }
-}
-
-// Not STDERR: that constant does not exist yet during preload, and the error stops FPM.
-error_log(sprintf('laraoci: preloaded %d files, skipped %d', $compiled, $skipped));
-```
+| Preload variable | Default |
+|---|---|
+| `LARAOCI_PRELOAD_ROOT` | `/var/www/html` |
+| `LARAOCI_PRELOAD_PATHS` | `vendor/laravel/framework/src/Illuminate,vendor/composer` |
+| `LARAOCI_PRELOAD_IGNORE` | `/tests/,/Tests/,/stubs/,/Stubs/,/Testing/,/migrations/,/resources/,/Console/` |
 
 - A missing `vendor/` is not an error. The script logs zero and PHP starts.
-- `opcache_compile_file()` does not autoload. Classes whose parents are outside the path list are skipped with a warning. About 45 such warnings are normal with the defaults *(2026-08)*.
+- `opcache_compile_file()` does not autoload. Classes whose parents are outside the path list are skipped with a warning. About 50 such warnings are normal with the defaults *(2026-12, Laravel 13.48)*.
 - Changing preloaded code needs a container restart.
+- `preload_user` matters only when PHP runs as root, for example with `--user 0`. Without it FPM refuses to start.
 
 ### 6.7 `queue`
 
-```dockerfile
-ENV LARAOCI_PRELOAD_FORCE=1
-CMD ["php", "artisan", "queue:work", "--no-interaction", "--tries=3", "--max-time=3600"]
-```
+`images/queue/Dockerfile`: `LARAOCI_PRELOAD_FORCE=1`, and `php artisan queue:work --no-interaction --tries=3 --max-time=3600` as the command.
 
 - `--max-time=3600` ends the worker every hour, so leaks do not build up. **The container needs a restart policy.**
 - There is no `--rest`. Laravel sleeps that long after every job, so `--rest=0.1` capped each worker below 10 jobs per second (D52).
@@ -482,11 +442,9 @@ CMD ["php", "artisan", "queue:work", "--no-interaction", "--tries=3", "--max-tim
 
 ### 6.8 `scheduler`
 
-```dockerfile
-CMD ["php", "artisan", "schedule:work", "--no-interaction"]
-```
+`images/scheduler/Dockerfile`: `php artisan schedule:work --no-interaction` as the command.
 
-Since Laravel 13.18, `schedule:work` stops cleanly: it starts nothing new and waits for running tasks. It needs `pcntl`, which `runtime` has. Stopped 4 s into a 12 s task, it waited 8 s and exited with code 0 *(2026-12, Laravel 13.48, in serversideup's `cli` image)*.
+Since Laravel 13.18, `schedule:work` stops cleanly: it starts nothing new and waits for running tasks. It needs `pcntl`, which `runtime` has. Stopped 2 s into a 12 s task, it waited 10 s and exited with code 0 *(2026-12, Laravel 13.48, in our `scheduler` image)*.
 
 Limits to document:
 
@@ -593,7 +551,7 @@ Static checks cover what can be read from the image. Smoke tests cover what only
 1. **`examples/laravel` is built as it is**, with only the PHP version and the registry changed. The result contains no secrets, no local data and no `node_modules`, and `laravel` cannot write outside `storage/` and `bootstrap/cache/`.
 2. `cli` runs migrations on SQLite.
 3. `fpm` behind Nginx returns 200, and `/fpm-ping` returns `pong`.
-4. `fpm`, `queue` and `scheduler` run with a read-only root filesystem, with volumes and with empty mounts. The caching command in §6.5 works in both.
+4. `fpm`, `queue` and `scheduler` run with a read-only root filesystem, with volumes and with empty mounts. On `fpm`, the caching command in §6.5 works in both.
 5. A container environment variable is visible through `env()` in a web request.
 6. `fpm`: a slow request completes when the container is stopped.
 7. `queue`: a running job completes when the container is stopped.
@@ -650,7 +608,7 @@ docs-site/
 
 ## 13. Roadmap
 
-M0, M1 and M2 are done.
+M0, M1, M2 and M3 are done.
 
 | Milestone | Content | Done when |
 |---|---|---|
