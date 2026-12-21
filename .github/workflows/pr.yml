@@ -80,7 +80,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bin/fetch-tools.sh
-      - run: for image in cli fpm builder; do bin/build-chain.sh "$image" "$PHP"; done
+      - run: for image in cli fpm builder queue scheduler; do bin/build-chain.sh "$image" "$PHP"; done
       - run: bin/smoke-test.sh "$PHP"
   # The one check that branch protection requires. The names of the build
   # jobs change with the matrix, and a skipped build is fine.
