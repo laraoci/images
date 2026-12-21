@@ -87,6 +87,15 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 **Why:** Debian ships 11 of them, such as `su`, `mount` and `passwd`. A bug in one is a way from `laravel` to root, and no Laravel workload needs them.
 **Limit:** the bits come back if a user's own image installs or upgrades a package that has them.
 
+### D65: The application folder belongs to root too
+**Extends** D57.
+**Why:** the first example only gave `storage/` and `bootstrap/cache/` to `laravel` and left `/var/www/html` itself with it. Whoever owns a folder can replace the files in it.
+**Evidence (2026-12):** with that example, `laravel` deleted `artisan` and put its own file there, which then ran. With `chown root:root .` both are refused.
+
+### D66: The example is a set of files that CI builds
+**Replaces** the code blocks in the spec.
+**Why:** users copy files, and a test that builds the same files cannot drift from them.
+
 ---
 
 ## Kept from the retired project

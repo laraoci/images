@@ -23,6 +23,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_builds: ${{ steps.plan.outputs.has_builds }}
+      php: ${{ steps.plan.outputs.php }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +42,7 @@ jobs:
           {
             echo "matrix=$matrix"
             echo "has_builds=$(jq '.include | length > 0' <<<"$matrix")"
+            echo "php=$(jq -c '[.include[].php] | unique' <<<"$matrix")"
           } >> "$GITHUB_OUTPUT"
           echo "Affected images: ${images:-none}" >> "$GITHUB_STEP_SUMMARY"
   build:
@@ -62,10 +64,28 @@ jobs:
       - run: bin/build-chain.sh "$IMAGE" "$PHP"
       - run: bin/structure-test.sh "$IMAGE" "$PHP"
       - run: bin/size-check.sh "$IMAGE" "$PHP"
+  smoke:
+    needs: plan
+    if: needs.plan.outputs.has_builds == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(needs.plan.outputs.php) }}
+    name: smoke ${{ matrix.php }}
+    runs-on: ubuntu-24.04
+    env:
+      PHP: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bin/fetch-tools.sh
+      - run: for image in cli fpm builder; do bin/build-chain.sh "$image" "$PHP"; done
+      - run: bin/smoke-test.sh "$PHP"
   # The one check that branch protection requires. The names of the build
   # jobs change with the matrix, and a skipped build is fine.
   ready:
-    needs: [ check, plan, build ]
+    needs: [ check, plan, build, smoke ]
     if: always()
     runs-on: ubuntu-24.04
     steps:

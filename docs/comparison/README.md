@@ -19,7 +19,7 @@ LaraOCI has no published images yet, so its column is the design target.
 | Scheduler finishes running tasks (Laravel 13.18 or later) | Yes                               | Yes                                                   |
 | Signed, with SBOM and provenance                          | Yes                               | Yes                                                   |
 | Weekly rebuilds                                           | Yes                               | Yes                                                   |
-| Compressed size of `fpm`                                  | About 93 MB, not final            | 187 MB                                                |
+| Compressed size of `fpm`                                  | 94 MB                             | 187 MB                                                |
 
 ## Where serversideup/php is the better choice
 
