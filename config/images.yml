@@ -28,7 +28,7 @@ size_budgets:
   runtime: 105
   cli: 105
   fpm: 105
-  builder: null
+  builder: 320
   queue: null
   scheduler: null
 
