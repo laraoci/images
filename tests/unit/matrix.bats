@@ -10,7 +10,11 @@ q() { jq -r "$1" <<<"$output"; }
 }
 @test "a full entry" {
   run bin/matrix.sh --images queue --platforms linux/arm64
-  [ "$(q '.include[]|select(.php=="8.5")|tojson')" = '{"image":"queue","parent":"cli","php":"8.5","default":true,"debian":"trixie","platform":"linux/arm64","runner":"ubuntu-24.04-arm"}' ]
+  [ "$(q '.include[]|select(.php=="8.5")|tojson')" = '{"image":"queue","parent":"cli","depth":2,"php":"8.5","default":true,"debian":"trixie","platform":"linux/arm64","runner":"ubuntu-24.04-arm"}' ]
+}
+@test "depth counts the parents" {
+  run bin/matrix.sh --platforms linux/amd64
+  [ "$(q '[.include[]|select(.php=="8.5")|"\(.image)=\(.depth)"]|join(",")')" = runtime=0,cli=1,queue=2,scheduler=2,fpm=1,builder=1 ]
 }
 @test "runtime has a null parent" { run bin/matrix.sh --images runtime; [ "$(q '.include[0].parent')" = null ]; }
 @test "no images gives an empty matrix" { run bin/matrix.sh --images ""; [ "$output" = '{"include":[]}' ]; }
