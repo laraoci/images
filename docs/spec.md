@@ -495,10 +495,12 @@ Every published image has OCI labels, an SPDX SBOM, SLSA provenance (`mode=max`)
 
 ### 9.2 Releases
 
-- All 36 legs, on native amd64 and arm64 runners. Each leg pushes by digest, then a merge job creates the manifest list.
-- Child images resolve their parent by this release's dated tag, never a rolling tag.
-- **Gate:** any CRITICAL or HIGH vulnerability with a fix available blocks the release. Size budgets and all tests block too.
-- Rolling tags move only after every leg passes.
+- A release starts with a `vX.Y.Z` tag on `main` (D69). A manual run on a branch is a rehearsal: the same workflow, publishing to `ghcr.io/laraoci/rehearsal/<image>` (D72). Steps are in `docs/runbook.md`.
+- All 36 legs, on native amd64 and arm64 runners, in three waves by number of parents. Each leg pushes by digest without a tag, then pulls that digest and runs the structure tests and size check on it (D71).
+- Child images build from the digest that their parent's leg pushed on the same platform, never from a tag (D70).
+- **Gate:** any CRITICAL or HIGH vulnerability with a fix available blocks the release. Exceptions are in `.trivyignore.yaml`, each with an end date (D38). Size budgets and all tests block too, on both architectures. All legs are scanned in one job with one Trivy database.
+- Then, per image and PHP version: the dated tags, a keyless signature on the merged digest, and `cosign verify`. No dated tag of the release may exist beforehand.
+- Rolling tags move only after every image is signed and verified.
 
 ### 9.3 Weekly rebuilds
 
@@ -526,6 +528,8 @@ Every supported version is rebuilt weekly, gets a new dated tag, and its rolling
 ### 9.4 Cache
 
 `type=gha` needs a separate `scope` per image, PHP version and architecture. Without one the legs overwrite each other and nothing is ever restored *(2026-08)*.
+
+Releases build without a cache (D74).
 
 ---
 
@@ -584,13 +588,16 @@ bin/
   entrypoint.sh  add-extension.sh
   matrix.sh  affected.sh  build-chain.sh
   size-check.sh  structure-test.sh  smoke-test.sh  scan-gate.sh
-  fetch-tools.sh  release-tags.sh  deprecate.sh  docs-gen.sh
+  release-build.sh  release-date.sh  release-tags.sh  registry-tags.sh
+  pull-release.sh  publish.sh
+  fetch-tools.sh  deprecate.sh  docs-gen.sh
 tests/
   unit/  structure/  smoke/  fixtures/app/
 docs/
   decisions.md  runbook.md
 docs-site/
 .github/workflows/
+.trivyignore.yaml
 ```
 
 - This spec says what the images do. Reasons go in `docs/decisions.md`. Incidents and operating steps go in `docs/runbook.md`.
@@ -603,6 +610,7 @@ docs-site/
 - A PHP version is supported while upstream ships security fixes, then deprecated.
 - A deprecated version keeps its dated tags, gets no rebuilds, and its rolling tags freeze. The README shows the date.
 - SemVer applies to §5. Changing the UID, working directory, entrypoint behaviour, a default, or removing an allowed image format is a major version. Removing an extension is also major. Adding one is minor.
+- Until `v1.0.0`, which follows M5, such a change is a minor version (D69).
 
 ---
 
@@ -624,7 +632,9 @@ M0, M1, M2 and M3 are done.
 
 ## 14. Standing cost
 
-Weekly rebuilds do not end. Once anyone depends on these images, stopping leaves them on unpatched software. Before M4, decide who responds when a rebuild is blocked and how quickly.
+Weekly rebuilds do not end. Once anyone depends on these images, stopping leaves them on unpatched software.
+
+Vasileios responds to a blocked rebuild within 7 days (D75). Meanwhile the last good image stays published, because a blocked rebuild publishes nothing.
 
 ---
 

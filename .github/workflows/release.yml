@@ -1,0 +1,202 @@
+name: Release
+
+# A v* tag publishes to ghcr.io/laraoci. A manual run on a branch is a
+# rehearsal and publishes to ghcr.io/laraoci/rehearsal. A manual run on a v*
+# tag runs that release again. See docs/runbook.md.
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY_USER: ${{ github.actor }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      registry: ${{ steps.plan.outputs.registry }}
+      day: ${{ steps.plan.outputs.day }}
+      wave0: ${{ steps.plan.outputs.wave0 }}
+      wave1: ${{ steps.plan.outputs.wave1 }}
+      wave2: ${{ steps.plan.outputs.wave2 }}
+      smoke: ${{ steps.plan.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bin/check.sh
+      - id: plan
+        env:
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/.tools/bin:$PATH"
+          registry=$(yq '.defaults.registry' config/images.yml)
+          case $GITHUB_REF in
+            refs/tags/v*)
+              [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $GITHUB_REF_NAME"; exit 1; }
+              git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF_NAME is not on main"; exit 1; }
+              ;;
+            refs/heads/*) registry+=/rehearsal ;;
+            *) echo "cannot release from $GITHUB_REF"; exit 1 ;;
+          esac
+          day=$(bin/registry-tags.sh "$registry/runtime" | bin/release-date.sh "$(date -u +%Y%m%d)")
+          matrix=$(bin/matrix.sh --built)
+          jq -e '[.include[].depth] | max <= 2' <<<"$matrix" >/dev/null || { echo "more than three waves"; exit 1; }
+          {
+            echo "registry=$registry"
+            echo "day=$day"
+            for depth in 0 1 2; do
+              echo "wave$depth=$(jq -c --argjson d "$depth" '{include: [.include[] | select(.depth == $d)]}' <<<"$matrix")"
+            done
+            # One smoke job per PHP version and platform.
+            echo "smoke=$(bin/matrix.sh --images fpm)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Publishing to \`$registry\`, dated tags end in \`$day\`." >> "$GITHUB_STEP_SUMMARY"
+  wave0:
+    needs: prepare
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-wave.yml
+    with:
+      matrix: ${{ needs.prepare.outputs.wave0 }}
+      registry: ${{ needs.prepare.outputs.registry }}
+      day: ${{ needs.prepare.outputs.day }}
+  wave1:
+    needs: [ prepare, wave0 ]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-wave.yml
+    with:
+      matrix: ${{ needs.prepare.outputs.wave1 }}
+      registry: ${{ needs.prepare.outputs.registry }}
+      day: ${{ needs.prepare.outputs.day }}
+  wave2:
+    needs: [ prepare, wave1 ]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-wave.yml
+    with:
+      matrix: ${{ needs.prepare.outputs.wave2 }}
+      registry: ${{ needs.prepare.outputs.registry }}
+      day: ${{ needs.prepare.outputs.day }}
+  # Every leg with one Trivy database, so all legs are judged alike.
+  scan:
+    needs: [ prepare, wave2 ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      REGISTRY: ${{ needs.prepare.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bin/fetch-tools.sh
+      - env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - run: |
+          set -uo pipefail
+          mkdir reports
+          failed=0
+          for file in digests/*; do
+            leg=$(basename "$file")
+            bin/scan-gate.sh "$REGISTRY/${leg%%-*}@$(cat "$file")" "linux/${leg##*-}" "reports/$leg.json" || failed=1
+          done
+          exit "$failed"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-reports
+          path: reports
+          retention-days: 30
+  smoke:
+    needs: [ prepare, wave2 ]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.smoke) }}
+    name: smoke ${{ matrix.php }} ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      PHP: ${{ matrix.php }}
+      REGISTRY: ${{ needs.prepare.outputs.registry }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bin/fetch-tools.sh
+      - env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*-${{ matrix.php }}-*
+          merge-multiple: true
+          path: digests
+      - run: bin/pull-release.sh "$REGISTRY" "$PHP" digests cli fpm builder queue scheduler
+      - run: bin/smoke-test.sh "$PHP"
+  # The signing job must stay in this file: the certificate names the workflow
+  # that runs it, and the README's cosign verify command expects release.yml.
+  publish:
+    needs: [ prepare, scan, smoke ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      REGISTRY: ${{ needs.prepare.outputs.registry }}
+      DAY: ${{ needs.prepare.outputs.day }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bin/fetch-tools.sh
+      - env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - env:
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Published to \`$REGISTRY\`"
+            echo
+            echo "| Image | PHP | Dated tags | Digest |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          bin/publish.sh "$REGISTRY" "$DAY" digests | tee -a "$GITHUB_STEP_SUMMARY"

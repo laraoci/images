@@ -105,6 +105,39 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 **Why:** Redis needs no migration, so the workers run unchanged on a read-only filesystem and on empty mounts. The loop is because a signal cuts PHP's `sleep()` short.
 **Evidence (2026-12):** a 6 s job that called `sleep()` was stopped after 1 s and still reported `DONE`. A test built on `sleep()` would pass even if the worker killed every job.
 
+### D69: A release starts with a version tag, and stays below 1.0 until M5
+**Decided by Vasileios, 2026-12-22.** Pushing `vX.Y.Z` on `main` publishes. The first release is `v0.1.0`.
+**Why:** a tag gives SemVer (§12) a home in GitHub Releases, and it matches how he releases his other projects. Weekly rebuilds are part of what the images promise, and they arrive in M5, so `v1.0.0` waits for them.
+**Rejected:** a manual run from `main`, which keeps the version only in a changelog; `v1.0.0` first.
+
+### D70: Children build from their parent's digest
+**Replaces** D35.
+**Why:** with the dated tag, the parent had to be tagged before its children were built, so a failure in a later wave left a half release under a dated tag. A digest needs no tag and cannot move. Each child leg uses the digest that its parent's leg pushed on the same platform.
+**Evidence (2026-12-22):** with buildx 0.39.1 and a local registry, a parent pushed by digest with SBOM and provenance, and a child built `FROM parent@digest`, both untagged.
+
+### D71: What is published is what was tested
+**Why:** building once to test and again to push gives two builds that might differ. Each leg pushes by digest first, then pulls that digest, tags it as the local image, and runs the unchanged structure tests and size check. The smoke tests pull the same digests. Nothing is tagged until every leg, scan and smoke test has passed, and no dated tag of the release may exist beforehand.
+
+### D72: Rehearsals publish to their own namespace, chosen by the ref
+**Decided by Vasileios, 2026-12-22.** A manual run on a branch publishes everything to `ghcr.io/laraoci/rehearsal/<image>`, signed and verified. A run on a `v*` tag publishes to `ghcr.io/laraoci`; a manual run on such a tag re-runs that release.
+**Why:** arm64, the multi-arch merge, attestations and keyless signing never run in pull requests. The namespace follows the git ref, never an input, so a rehearsal cannot write to the real packages.
+**Rejected:** a rehearsal that pushes nothing, leaving signing untested until release day.
+
+### D73: `builder` ships with expiring exceptions for npm's own `tar`
+**Decided by Vasileios, 2026-12-22.** `.trivyignore.yaml` lists 22 HIGH findings in `usr/local/lib/node_modules/npm/node_modules/tar` until 2027-02-28.
+**Why:** most are fixed only in `tar` 8. No npm release has it: npm 11.21.3, in Node 26.15.0 and 26.15.1, and npm 12.2.3 both need `tar ^7.5.22`. `builder` runs only in build stages. The production images had no fixable CRITICAL or HIGH on 2026-12-22.
+**Evidence (2026-12-22):** with `tar` 8.1.12 copied into npm 11.21.3, `npm install bcrypt@6` exits 1 with no usable error. Trivy 0.77.0 applies an entry only to its path, and stops applying it after `expired_at`.
+**Rejected:** a first release without `builder`, which the README example needs.
+
+### D74: Releases build without a cache
+**Why:** a release is rare, a clean build is easier to trust, and a cache shared between refs is a way to poison a tagged build. M5 decides whether weekly rebuilds use one.
+
+### D75: Who responds to a blocked rebuild
+**Decided by Vasileios, 2026-12-22,** answering §14: he does, within 7 days. A blocked rebuild publishes nothing, so users keep the last good image meanwhile.
+
+### D76: A failed release that needs a code fix skips its number
+**Decided by Vasileios, 2026-12-22.** `v*` tags are never moved or deleted. If a gate fails and the fix needs a new commit, the fix is released as the next patch version. The failed tag stays, with no GitHub Release and no images. A failure that needs no code change is run again on the same tag.
+
 ---
 
 ## Kept from the retired project
@@ -139,7 +172,6 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 | D32 | Preload logs with `error_log()` | `STDERR` does not exist during preload, and the error stops FPM |
 | D33 | `/Console/` is not preloaded | Its Symfony parents are outside the path list |
 | D34 | One platform per leg, pushed by digest | Both architectures are tested on real hardware. Merge with `imagetools create`, which keeps attestations. |
-| D35 | Children use the parent's dated tag | A rolling tag still points at the previous release |
 | D36 | Date and suffix computed once per release | Otherwise images in one release get different tags |
 | D37 | Trivy and cosign fetched by checksum | `trivy-action` tags were hijacked in March 2026 |
 | D38 | Releases block on any fixable CRITICAL or HIGH | No exemption for the base image. Ignore entries carry an expiry date. |
@@ -160,4 +192,5 @@ Evidence dates: **2026-08** is the retired implementation. **2026-12** is throwa
 | D15 | 8.3, 8.4 and 8.5 | Same versions, plus the rule in D55 |
 | D22 | Preload written to an ini file | Command line (D51) |
 | D28 | Base labels wrong until M4 | Gone. Labels are correct from the first release. |
+| D35 | Children use the parent's dated tag | Children use the parent's digest (D70) |
 | D40 | Keep the compiler, suppress its CVEs | Compiler removed (D49) |
