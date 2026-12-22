@@ -53,3 +53,13 @@ if fetch actionlint "$ACTIONLINT_URL" "$ACTIONLINT_SHA256"; then
   tar -xzf "$tmp/actionlint" -C "$dir/bin" actionlint
   installed actionlint "$ACTIONLINT_SHA256"
 fi
+
+if fetch trivy "$TRIVY_URL" "$TRIVY_SHA256"; then
+  tar -xzf "$tmp/trivy" -C "$dir/bin" trivy
+  installed trivy "$TRIVY_SHA256"
+fi
+
+if fetch cosign "$COSIGN_URL" "$COSIGN_SHA256"; then
+  install -m 0755 "$tmp/cosign" "$dir/bin/cosign"
+  installed cosign "$COSIGN_SHA256"
+fi
