@@ -14,15 +14,8 @@ if [ -n "$parent" ]; then
   "${BASH_SOURCE[0]}" "$parent" "$php"
   args=(--build-arg "PARENT=$(local_tag "$parent" "$php")")
 else
-  base=$(config_json | jq -r --arg php "$php" '.php[$php].base // empty')
-  [ -n "$base" ] || fail "no base image for PHP $php" 2
-  name=${base%@*} version=${base#php:}
-  args=(
-    --build-arg "BASE_NAME=$name"
-    --build-arg "BASE_DIGEST=${base#*@}"
-    --build-arg "PHP_VERSION=${version%%-*}"
-    --build-arg "EXTENSIONS=$(config_json | jq -r '.extensions.core | join(" ")')"
-  )
+  out=$(base_args "$php")
+  mapfile -t args <<<"$out"
 fi
 
 docker build "${args[@]}" --file "$root/images/$image/Dockerfile" \
