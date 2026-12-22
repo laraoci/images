@@ -13,6 +13,9 @@ while IFS= read -r path || [ -n "$path" ]; do
   case $path in
     '') ;;
     *.md | docs/* | docs-site/* | tests/unit/* | LICENSE | .editorconfig | .gitignore) ;;
+    # Only the release workflow uses these. The rehearsal tests them.
+    .github/workflows/release.yml | .github/workflows/build-wave.yml | .trivyignore.yaml) ;;
+    bin/release-*.sh | bin/registry-tags.sh | bin/pull-release.sh | bin/scan-gate.sh | bin/publish.sh) ;;
     config/php/zz-laraoci.conf) affected+=$'\n'fpm ;;
     images/*/*)
       name=${path#images/}

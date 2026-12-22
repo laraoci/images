@@ -3,7 +3,8 @@
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 config=${LARAOCI_CONFIG:-$root/config/images.yml}
-export PATH="$root/.tools/bin:$PATH"
+# Tests put their stubs in front with LARAOCI_STUBS.
+export PATH="${LARAOCI_STUBS:+$LARAOCI_STUBS:}$root/.tools/bin:$PATH"
 
 # fail <message> [exit code]
 fail() {
@@ -41,3 +42,17 @@ with_descendants() {
 # local_tag <image> <php version>: the name of an image built on this machine.
 # localhost/ makes sure Docker never looks for it in a registry.
 local_tag() { echo "localhost/laraoci/$1:$2"; }
+
+# base_args <php version>: the build arguments of an image without a parent,
+# one per line.
+base_args() {
+  local base name version
+  base=$(config_json | jq -r --arg php "$1" '.php[$php].base // empty')
+  [ -n "$base" ] || fail "no base image for PHP $1" 2
+  name=${base%@*} version=${base#php:}
+  printf '%s\n' \
+    --build-arg "BASE_NAME=$name" \
+    --build-arg "BASE_DIGEST=${base#*@}" \
+    --build-arg "PHP_VERSION=${version%%-*}" \
+    --build-arg "EXTENSIONS=$(config_json | jq -r '.extensions.core | join(" ")')"
+}
