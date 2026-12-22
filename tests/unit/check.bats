@@ -24,3 +24,8 @@ load helper
 @test "ready waits for every other job" {
   [ "$(yq '.jobs.ready.needs | sort | join(",")' .github/workflows/pr.yml)" = "$(yq '.jobs | keys | filter(. != "ready") | sort | join(",")' .github/workflows/pr.yml)" ]
 }
+@test "the build wave uses every input it is given" {
+  for input in $(yq '.on.workflow_call.inputs | keys | .[]' .github/workflows/build-wave.yml); do
+    grep -qF "inputs.$input " .github/workflows/build-wave.yml || grep -qF "inputs.$input)" .github/workflows/build-wave.yml
+  done
+}
