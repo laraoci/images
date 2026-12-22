@@ -43,6 +43,7 @@ docker buildx imagetools inspect ghcr.io/laraoci/rehearsal/fpm:8.5
 
 - **Nothing was tagged yet** (a build, test, scan or smoke job failed):
   - If a re-run can fix it, such as a runner problem or a download that timed out, start a new run on the same tag: `gh workflow run release.yml --ref v0.1.0`.
+  - The first release of a new image can fail with `failed to push ghcr.io/laraoci/<image>: denied`. GHCR is still creating the package when the first leg pushes to it, and the legs that push a few seconds later succeed. This is a re-run case. It happened to `queue` in the first `v0.1.0` run.
   - If it needs a code change, merge the fix, rehearse it, and release it as the next patch version, such as `v0.1.1`. The failed tag stays, without a GitHub Release.
 - **`publish` failed after some dated tags were made:** start a new run on the same tag, as above. It computes the next date suffix (`-2`), so no dated tag is reused, and it moves the rolling tags only when everything is signed. The dated tags of the failed run stay and are never rolled to.
 - Do not use "Re-run failed jobs" once `publish` has started. It reuses the old date, and `publish` stops because its dated tags exist.

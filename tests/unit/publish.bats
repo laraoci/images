@@ -75,3 +75,9 @@ echo "{\"tags\": [\"${EXISTING:-none}\"]}" > "$body"; printf 200'
   [ "$status" -eq 1 ]; [[ "$output" == "no digest file: "*"/scheduler-8.5-arm64" ]]
   ! grep -q 'imagetools create' "$LOG"
 }
+
+@test "the README's cosign command expects the release identity" {
+  source bin/lib.sh
+  re=$(sed -n "s/.*--certificate-identity-regexp '\([^']*\)'.*/\1/p" README.md)
+  [ "$re" = "$(signer_identity refs/tags/v0.1.0)" ]
+}

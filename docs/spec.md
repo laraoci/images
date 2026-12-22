@@ -1,6 +1,6 @@
 # LaraOCI: Specification
 
-**Status:** Draft v3, 2026-12-17. Restart from scratch. No image is published yet.
+**Status:** Draft v3, 2026-12-17. Restart from scratch. First release: `v0.1.0`.
 **Companion:** `docs/decisions.md` holds the decisions, the reasons and the evidence. IDs like D13 point there.
 **History:** a first implementation (July to August 2026) was retired. Its spec is not published. Figures marked *(2026-08)* were measured there. Figures marked *(2026-12)* come from throwaway tests for this draft.
 
@@ -616,7 +616,7 @@ docs-site/
 
 ## 13. Roadmap
 
-M0, M1, M2 and M3 are done.
+M0 to M4 are done.
 
 | Milestone | Content | Done when |
 |---|---|---|

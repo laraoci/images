@@ -4,11 +4,11 @@ OCI images that run Laravel applications in production: web (PHP-FPM), queue wor
 
 You bring your code and `vendor/`. The images bring a correct PHP runtime, clean shutdowns, logs on stdout, and regular security rebuilds.
 
-**Status:** early development. There are no images to use yet.
+**Status:** first release, `v0.1.0`. The images are new: try them on your application before you depend on them.
 
 ## Should you use this?
 
-Not yet: there are no images. Once there are, choose **LaraOCI** if you want:
+Choose **LaraOCI** if you want:
 
 - no compiler, Composer or extension installer in production
 - PHP and FPM settings that your application cannot change
@@ -40,6 +40,36 @@ Copy [`Dockerfile`](examples/laravel/Dockerfile) and [`.dockerignore`](examples/
 For a worker, change `fpm` in the last `FROM` line to `queue` or `scheduler`. Both finish their current job or task when they stop, so give them a grace period longer than your longest one. Docker's default is 10 s. The queue worker restarts every hour, so it needs a restart policy. Run one scheduler only. It needs Laravel 13.18 or later to finish running tasks.
 
 To preload the framework into OPcache on `fpm` and `queue`, set `PHP_OPCACHE_PRELOAD=/usr/local/share/laraoci/preload.php` and `PHP_OPCACHE_MEMORY_CONSUMPTION=320`.
+
+## Tags
+
+Every image is at `ghcr.io/laraoci/<image>`, for PHP 8.3, 8.4 and 8.5, on amd64 and arm64.
+
+| Tag | Example | Moves? |
+|---|---|---|
+| PHP version | `fpm:8.5`, `fpm:8.5-trixie` | Yes, with every release and rebuild |
+| Dated | `fpm:8.5-trixie-20270115` | Never |
+| PHP patch and date | `fpm:8.5.13-trixie-20270115` | Never |
+| `latest` | `fpm:latest` | Yes, it is PHP 8.5 |
+
+In production, use a dated tag or a digest (`fpm@sha256:...`), and let Renovate or Dependabot move it. A second build on the same day gets `-2`.
+
+## Verifying an image
+
+Every image is signed in the release workflow, without a key. To check that an image came from this repository:
+
+```bash
+cosign verify ghcr.io/laraoci/fpm:8.5 \
+  --certificate-identity-regexp '^https://github\.com/laraoci/images/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each image also has an SPDX SBOM and SLSA provenance:
+
+```bash
+docker buildx imagetools inspect ghcr.io/laraoci/fpm:8.5 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/laraoci/fpm:8.5 --format '{{ json .Provenance }}'
+```
 
 ## Adding a PHP extension
 
