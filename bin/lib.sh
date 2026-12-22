@@ -56,3 +56,14 @@ base_args() {
     --build-arg "PHP_VERSION=${version%%-*}" \
     --build-arg "EXTENSIONS=$(config_json | jq -r '.extensions.core | join(" ")')"
 }
+
+# signer_identity <git ref>: the certificate identity that cosign verify expects
+# for images published from that ref, as a regular expression.
+signer_identity() {
+  local workflow='^https://github\.com/laraoci/images/\.github/workflows/release\.yml@'
+  case $1 in
+    refs/tags/v*) echo "${workflow}refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\$" ;;
+    refs/heads/*) echo "${workflow}${1//./\\.}\$" ;;
+    *) fail "no signer identity for ref: $1" 2 ;;
+  esac
+}
